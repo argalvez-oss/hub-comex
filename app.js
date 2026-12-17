@@ -972,7 +972,7 @@
     return `<div class="card">
       <button class="main" data-act="abrir" data-id="${esc(d.id)}">
         <span class="name">${esc(d.nombre)}</span>
-        <span class="meta">${sub} <span class="pill ${d.estado}">${d.estado === 'proceso' ? 'En proceso' : 'Cerrado'}</span></span>
+        <span class="meta">${sub} <span class="pill ${d.estado}">${d.estado === 'proceso' ? 'En proceso' : 'Cerrado'}</span>${esMixto(d) ? ' <span class="pill mixto">Mixto</span>' : ''}</span>
       </button>
       <button class="icon-btn" data-act="informe" data-id="${esc(d.id)}" aria-label="Descargar informe en Word" title="Informe Word">${st.generando === d.id ? ic('spin') : ic('doc')}</button>
       ${SIN_ONEDRIVE ? '' : `<a class="icon-btn" href="${esc(d.webUrl)}" target="_blank" rel="noopener" aria-label="Abrir carpeta en OneDrive" title="Abrir carpeta">${ic('folder')}</a>`}
@@ -1240,7 +1240,10 @@
     const gen = s.id === 'generales';
     const mixto = gen && esMixto(d);
     const campos = mixto ? s.campos.filter(c => !['cliente', 'pedido'].includes(c[0])) : s.campos;
-    return `${gen && d.tipo === 'traslado' ? interruptorMixto(d.mixto, 'mixto') : ''}
+    // El tipo (mixto o de un cliente) se elige al crear; aquí solo se muestra, con un enlace para corregirlo.
+    const tipoTraslado = gen && d.tipo === 'traslado' ? `<p class="tipo-tr">${mixto ? '<b>Traslado mixto</b> · varios clientes' : 'Traslado de <b>un cliente</b>'}
+      <button class="link mini" data-act="mixto" data-v="${mixto ? 'no' : 'si'}">${mixto ? 'Cambiar a un cliente' : 'Cambiar a mixto'}</button></p>` : '';
+    return `${tipoTraslado}
       ${mixto ? seccionOrdenes(d) : ''}
       <div class="form-grid">${campos.map(c => campo(c, d[c[0]], 'det')).join('')}</div>
       ${s.id === 'generales' ? `<div class="kv"><span>Fecha</span><b>${fmtDate(d.fecha)}</b></div>` : ''}`;
@@ -1358,7 +1361,7 @@
       <div class="d-head">
         <span class="eyebrow">${t.Uno}</span>
         <h1>${esc(d.nombre)}</h1>
-        <div class="d-meta"><span class="pill ${d.estado}">${abierto ? 'En proceso' : 'Cerrado'}</span><span>${fmtDate(d.fecha)}${d.cliente ? ' · ' + esc(d.cliente) : ''}</span></div>
+        <div class="d-meta"><span class="pill ${d.estado}">${abierto ? 'En proceso' : 'Cerrado'}</span>${esMixto(d) ? '<span class="pill mixto">Mixto</span>' : ''}<span>${fmtDate(d.fecha)}${d.cliente ? ' · ' + esc(d.cliente) : ''}</span></div>
         ${traza(d)}
         ${SIN_ONEDRIVE ? '' : `<div class="crumbs">${ic('folder')}OneDrive › ${esc(RAIZ)} › ${esc(t.carpeta)} › <b>${esc(d.carpeta)}</b></div>`}
       </div>
