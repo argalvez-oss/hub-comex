@@ -1,6 +1,6 @@
 // Service worker: guarda la app en el celular para que abra rápido y sin señal.
 // Al publicar cambios, subir VERSION para que los celulares descarguen la nueva versión.
-const VERSION = 'hc-v18';
+const VERSION = 'hc-v19';
 const MSAL = 'https://cdn.jsdelivr.net/npm/@azure/msal-browser@4.12.0/lib/msal-browser.min.js';
 const DOCX = 'https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js';
 const FIREBASE = ['app', 'auth', 'firestore'].map(m => `https://www.gstatic.com/firebasejs/10.14.1/firebase-${m}-compat.js`);
@@ -13,15 +13,18 @@ const EXTERNOS = [MSAL, DOCX, JSZIP, ...FIREBASE];
 
 self.addEventListener('install', e => {
   // Se guarda cada archivo por separado: si alguno falta, el resto igual queda disponible sin señal.
+  // cache: 'reload' = se piden frescos a GitHub (GitHub Pages los deja 10 min en caché del navegador
+  // y, sin esto, una versión nueva podía guardarse con archivos de la anterior).
   e.waitUntil(caches.open(VERSION)
-    .then(c => Promise.allSettled(SHELL.map(u => c.add(u))))
+    .then(c => Promise.allSettled(SHELL.map(u => c.add(new Request(u, { cache: 'reload' })))))
     .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+      // Solo se borran las versiones viejas de esta app (otras apps del mismo dominio tienen sus propias cachés).
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('hc-') && k !== VERSION).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -42,7 +45,8 @@ self.addEventListener('fetch', e => {
   // Resto: responde desde el celular y actualiza en segundo plano
   e.respondWith(caches.open(VERSION).then(async cache => {
     const guardado = await cache.match(req);
-    const red = fetch(req).then(r => { if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => guardado);
+    const red = fetch(propio ? new Request(req, { cache: 'no-cache' }) : req) // los propios: siempre se revisa si cambiaron
+      .then(r => { if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => guardado);
     return guardado || red;
   }));
 });

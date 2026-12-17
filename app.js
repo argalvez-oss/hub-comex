@@ -2195,6 +2195,6 @@
     procesarCola();
   }
 
-  if (!window.HUB_DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!window.HUB_DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}); // sw.js siempre fresco
   arrancar();
 })();
