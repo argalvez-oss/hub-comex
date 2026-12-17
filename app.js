@@ -578,6 +578,11 @@
       creado: fecha.toISOString(), creadoPor: cuenta.username // trazabilidad
     };
     CAMPOS.forEach(([k]) => { d[k] = (datos[k] || '').trim(); });
+    if (tipo === 'traslado' && datos.mixto) {
+      d.mixto = true;
+      d.ordenes = Array.from({ length: ORDENES_INICIALES }, ordenVacia);
+      d.cliente = ''; d.pedido = '';
+    }
     await cambiarRegistro(r => r.despachos.unshift(d));
     return d;
   }
@@ -1085,6 +1090,53 @@
     const usado = registro.despachos.filter(d => norm(d.cliente) === norm(cliente)).flatMap(d => d.productos || []).find(p => norm(p.producto) === norm(producto) && p.codigo);
     return usado ? usado.codigo : '';
   }
+  // ---------- Traslado mixto: varios clientes, cada uno con su orden de compra ----------
+  const esMixto = d => !!(d && d.tipo === 'traslado' && d.mixto);
+  const ORDENES_INICIALES = 4; // ventas pidió poder poner al menos 4 órdenes
+  const ordenVacia = () => ({ cliente: '', oc: '' });
+  function ordenesDe(d) {
+    const o = (d.ordenes || []).map(x => ({ cliente: x.cliente || '', oc: x.oc || '' }));
+    if (!o.length) o.push(ordenVacia());
+    return o;
+  }
+  // Cliente y Pedido/OC del registro se arman solos con las órdenes (así la búsqueda, la lista y el informe los muestran).
+  function derivarOrdenes(ordenes) {
+    const llenas = ordenes.filter(o => o.cliente.trim() || o.oc.trim());
+    return {
+      ordenes,
+      cliente: [...new Set(llenas.map(o => o.cliente.trim()).filter(Boolean))].join(' / '),
+      pedido: llenas.map(o => o.oc.trim()).filter(Boolean).join(', ')
+    };
+  }
+  function interruptorMixto(valor, act) {
+    return `<div class="field"><span class="lbl">Traslado mixto</span>
+      <div class="seg" role="group" aria-label="Traslado mixto">
+        <button data-act="${act}" data-v="no" aria-pressed="${!valor}">No</button>
+        <button data-act="${act}" data-v="si" aria-pressed="${!!valor}">Sí</button>
+      </div>
+      <p class="help">Sí: el traslado lleva productos de varios clientes, cada uno con su orden de compra.</p></div>`;
+  }
+  function seccionOrdenes(d) {
+    const ords = ordenesDe(d);
+    const clientes = opcionesLista(CAMPO.cliente);
+    return `<div class="ordenes"><span class="lbl">Órdenes de compra</span>
+      ${ords.map((o, i) => {
+        const id = `ord-${i}`;
+        const cli = st.libre[id] || !clientes.length
+          ? `<input class="input" id="${id}" data-ord="cliente" data-i="${i}" autocomplete="off" placeholder="Cliente" value="${esc(o.cliente)}" maxlength="120" aria-label="Cliente de la orden ${i + 1}">`
+          : selector(id, o.cliente, [...clientes.map(v => ({ v, l: v })), { v: OTRO, l: 'Otro (escribir)', otro: true }], 'Cliente…');
+        return `<div class="orden">
+          <span class="prod-n">${i + 1}</span>
+          <div class="o-cli">${cli}</div>
+          <input class="input o-oc" data-ord="oc" data-i="${i}" autocomplete="off" placeholder="N.º de OC" value="${esc(o.oc)}" maxlength="60" aria-label="Orden de compra ${i + 1}">
+          <button class="icon-btn p-x" data-act="quitarorden" data-i="${i}" aria-label="Quitar orden ${i + 1}">${ic('x')}</button>
+        </div>`;
+      }).join('')}
+      <button class="btn" data-act="agregarorden">${ic('plus')}Agregar orden de compra</button>
+    </div>`;
+  }
+  const guardarOrdenes = (d, ords) => guardarDetalles(d.id, derivarOrdenes(ords));
+
   // Sugerencias para los campos de texto libre (lo ya escrito en registros anteriores).
   function sugerencias() {
     return CAMPOS.filter(c => !(c[3] && (c[3].opciones || c[3].lista))).map(([k]) => {
@@ -1139,7 +1191,9 @@
         <p class="help">Será el nombre de la carpeta. Escríbelo como lo vas a buscar después.</p>
       </div>
       <div class="preview-path" id="ruta" ${SIN_ONEDRIVE ? 'hidden' : ''}>${vistaRuta(nombre, quitados)}</div>
-      <div class="form-grid">${NUEVO_CAMPOS.map(c => campo(c, n[c[0]], 'nuevo')).join('')}</div>
+      ${st.tipo === 'traslado' ? interruptorMixto(n.mixto, 'nuevomixto') : ''}
+      <div class="form-grid">${NUEVO_CAMPOS.filter(c => !(st.tipo === 'traslado' && n.mixto && ['cliente', 'pedido'].includes(c[0]))).map(c => campo(c, n[c[0]], 'nuevo')).join('')}</div>
+      ${st.tipo === 'traslado' && n.mixto ? `<p class="help">Los clientes y sus órdenes de compra se llenan dentro del traslado, en <b>Datos generales</b>.</p>` : ''}
       <p class="help">La fecha se guarda sola al crear. El resto de datos (transporte, sellos, productos, personal) se llena dentro del ${t.uno}.</p>
       ${sugerencias()}
       <button class="btn primary big block" data-act="crear" id="crear" ${(n.nombre || '').trim().length >= 3 && !st.ocupado ? '' : 'disabled'}>${st.ocupado ? ic('spin') + 'Creando carpeta…' : ic('camera') + 'Crear y tomar fotos'}</button>
@@ -1183,7 +1237,12 @@
     </details>`;
   }
   function seccionCampos(d, s) {
-    return `<div class="form-grid">${s.campos.map(c => campo(c, d[c[0]], 'det')).join('')}</div>
+    const gen = s.id === 'generales';
+    const mixto = gen && esMixto(d);
+    const campos = mixto ? s.campos.filter(c => !['cliente', 'pedido'].includes(c[0])) : s.campos;
+    return `${gen && d.tipo === 'traslado' ? interruptorMixto(d.mixto, 'mixto') : ''}
+      ${mixto ? seccionOrdenes(d) : ''}
+      <div class="form-grid">${campos.map(c => campo(c, d[c[0]], 'det')).join('')}</div>
       ${s.id === 'generales' ? `<div class="kv"><span>Fecha</span><b>${fmtDate(d.fecha)}</b></div>` : ''}`;
   }
   function seccionInspeccion(d) {
@@ -1203,6 +1262,7 @@
   }
   function seccionCarga(d) {
     const prods = d.productos && d.productos.length ? d.productos : [{}];
+    if (esMixto(d)) return seccionCargaMixta(d, prods);
     const lista = productosCatalogo(d.cliente);
     // Con un cliente del catálogo: solo se puede elegir entre sus productos. Sin cliente del catálogo: se escribe.
     const selProducto = (p, i) => {
@@ -1217,6 +1277,30 @@
         ${prods.map((p, i) => `<div class="prod">
           <span class="prod-n">${i + 1}</span>
           ${lista.length ? selProducto(p, i) : `<input class="input p-prod" data-prod="producto" data-i="${i}" autocomplete="off" placeholder="Producto" value="${esc(p.producto || '')}" aria-label="Producto ${i + 1}">`}
+          <input class="input p-cod" data-prod="codigo" data-i="${i}" autocomplete="off" placeholder="Código" value="${esc(p.codigo || '')}" aria-label="Código ${i + 1}">
+          <input class="input p-can" data-prod="cantidad" data-i="${i}" autocomplete="off" inputmode="decimal" placeholder="Cantidad" value="${esc(p.cantidad || '')}" aria-label="Cantidad ${i + 1}">
+          <button class="icon-btn p-x" data-act="quitarprod" data-i="${i}" aria-label="Quitar producto ${i + 1}">${ic('x')}</button>
+        </div>`).join('')}
+      </div>
+      <button class="btn" data-act="agregarprod">${ic('plus')}Agregar producto</button>
+      <div class="form-grid">${campo(['totalCajas', 'Total cajas', 'Ej. 2000', { num: true }], d.totalCajas, 'det')}${campo(['totalPallets', 'Total pallets', 'Ej. 20', { num: true }], d.totalPallets, 'det')}</div>`;
+  }
+  // Traslado mixto: se despliegan todos los productos de la lista; al elegir uno se llenan su cliente y su código.
+  const CLAVE_PROD = '||';
+  function seccionCargaMixta(d, prods) {
+    const todos = catalogo().productos || [];
+    const opciones = todos.map(x => ({ v: x.cliente + CLAVE_PROD + x.producto, l: `${x.producto} · ${x.cliente}` }));
+    const selProducto = (p, i) => {
+      const clave = (p.cliente || '') + CLAVE_PROD + (p.producto || '');
+      const enLista = opciones.some(o => norm(o.v) === norm(clave));
+      return `<div class="p-prod">${selector(`prod-${i}`, enLista ? clave : (p.producto ? `${p.producto}${p.cliente ? ' · ' + p.cliente : ''}` : ''), opciones, 'Elegir producto…')}
+        ${p.cliente ? `<small class="p-cli">Cliente: <b>${esc(p.cliente)}</b></small>` : ''}</div>`;
+    };
+    return `<p class="help">${todos.length ? 'Están todos los productos. Al elegir uno se llenan solos su <b>cliente</b> y su <b>código</b>.' : 'Escribe los productos.'}</p>
+      <div class="prods">
+        ${prods.map((p, i) => `<div class="prod mixta">
+          <span class="prod-n">${i + 1}</span>
+          ${todos.length ? selProducto(p, i) : `<input class="input p-prod" data-prod="producto" data-i="${i}" autocomplete="off" placeholder="Producto" value="${esc(p.producto || '')}" aria-label="Producto ${i + 1}">`}
           <input class="input p-cod" data-prod="codigo" data-i="${i}" autocomplete="off" placeholder="Código" value="${esc(p.codigo || '')}" aria-label="Código ${i + 1}">
           <input class="input p-can" data-prod="cantidad" data-i="${i}" autocomplete="off" inputmode="decimal" placeholder="Cantidad" value="${esc(p.cantidad || '')}" aria-label="Cantidad ${i + 1}">
           <button class="icon-btn p-x" data-act="quitarprod" data-i="${i}" aria-label="Quitar producto ${i + 1}">${ic('x')}</button>
@@ -1582,11 +1666,20 @@
     const d = buscar(vista.id);
     if (!d) { render(); return; }
     if (id.startsWith('prod-')) {
-      // Producto: se guarda y su código se llena solo.
+      // Producto: se guarda y su código se llena solo (en un traslado mixto, también su cliente).
       const i = +id.slice(5);
       const prods = (d.productos && d.productos.length ? d.productos : [{}]).map(p => ({ ...p }));
-      prods[i] = { ...(prods[i] || {}), producto: v, codigo: codigoDe(d.cliente, v) || (prods[i] || {}).codigo || '' };
+      if (esMixto(d) && v.includes(CLAVE_PROD)) {
+        const [cliente, producto] = v.split(CLAVE_PROD);
+        prods[i] = { ...(prods[i] || {}), producto, cliente, codigo: codigoDe(cliente, producto) || '' };
+      } else {
+        prods[i] = { ...(prods[i] || {}), producto: v, codigo: codigoDe(d.cliente, v) || (prods[i] || {}).codigo || '' };
+      }
       guardarDetalles(d.id, { productos: prods });
+    } else if (id.startsWith('ord-')) {
+      const ords = ordenesDe(d);
+      const i = +id.slice(4);
+      if (ords[i]) { ords[i].cliente = v; guardarOrdenes(d, ords); }
     } else if (id.startsWith('det-')) {
       guardarDetalles(d.id, { [id.slice(4)]: v });
     }
@@ -1742,6 +1835,42 @@
         const i = lista.indexOf(n);
         if (i >= 0) lista.splice(i, 1); else lista.push(n);
         guardarDetalles(d.id, { informeFotos: lista });
+        render();
+        break;
+      }
+      case 'nuevomixto': st.nuevo.mixto = b.dataset.v === 'si'; render(); break;
+      case 'mixto': {
+        const si = b.dataset.v === 'si';
+        if (si === esMixto(d)) break;
+        if (si) {
+          // Lo que ya tenía (un cliente y su OC) pasa a ser la primera orden.
+          const ords = d.ordenes && d.ordenes.length ? ordenesDe(d) : [{ cliente: d.cliente || '', oc: d.pedido || '' }];
+          while (ords.length < ORDENES_INICIALES) ords.push(ordenVacia());
+          // Los productos que ya estaban son del cliente que tenía.
+          const productos = (d.productos || []).map(p => ({ ...p, cliente: p.cliente || d.cliente || '' }));
+          guardarDetalles(d.id, { mixto: true, productos, ...derivarOrdenes(ords) });
+        } else {
+          // Vuelve a un solo cliente: queda el de la primera orden (las demás se guardan por si se vuelve a activar).
+          const primera = ordenesDe(d).find(o => o.cliente || o.oc) || ordenVacia();
+          guardarDetalles(d.id, { mixto: false, cliente: primera.cliente, pedido: primera.oc });
+        }
+        toast('Guardado');
+        render();
+        break;
+      }
+      case 'agregarorden': {
+        const ords = ordenesDe(d);
+        ords.push(ordenVacia());
+        guardarOrdenes(d, ords);
+        render();
+        setTimeout(() => document.querySelector(`[data-ord="oc"][data-i="${ords.length - 1}"]`)?.focus(), 30);
+        break;
+      }
+      case 'quitarorden': {
+        const ords = ordenesDe(d);
+        ords.splice(+b.dataset.i, 1);
+        if (!ords.length) ords.push(ordenVacia());
+        guardarOrdenes(d, ords);
         render();
         break;
       }
@@ -1912,6 +2041,13 @@
       toast('Guardado');
     } else if (t.dataset.obs) {
       guardarDetalles(d.id, { inspeccion: { [t.dataset.obs]: { obs: t.value.trim() } } });
+      toast('Guardado');
+    } else if (t.dataset.ord) {
+      const ords = ordenesDe(d);
+      const i = +t.dataset.i;
+      if (!ords[i] || ords[i][t.dataset.ord] === t.value.trim()) return;
+      ords[i][t.dataset.ord] = t.value.trim();
+      guardarOrdenes(d, ords);
       toast('Guardado');
     }
   });

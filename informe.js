@@ -107,16 +107,23 @@
       ? new ExternalHyperlink({ link: reg.webUrl, children: [new TextRun({ text: reg.carpeta || reg.nombre, style: 'Hyperlink', size })] })
       : texto(reg.carpeta || reg.nombre, { size });
 
+    // Traslado mixto: varios clientes, cada uno con su orden de compra.
+    const mixto = esTraslado && !!reg.mixto;
+    const ordenes = mixto ? (reg.ordenes || []).filter(o => o && ((o.cliente || '').trim() || (o.oc || '').trim())) : [];
+    const pedidos = mixto && ordenes.length
+      ? ordenes.map(o => [o.oc, o.cliente && `(${o.cliente})`].filter(Boolean).join(' ')).join('; ')
+      : v('pedido');
+
     // ---- 1. Datos generales ----
     const datos = [
       seccion('DATOS GENERALES'),
       pares([
-        ['Operación', [casilla(!esTraslado), texto(' Exportación     '), casilla(esTraslado), texto(' Traslado')], 'Fecha', fecha(reg.fecha)],
+        ['Operación', [casilla(!esTraslado), texto(' Exportación     '), casilla(esTraslado), texto(mixto ? ' Traslado mixto' : ' Traslado')], 'Fecha', fecha(reg.fecha)],
         // Hora de inicio: cuando se creó el registro. Hora de fin: cuando se cerró (vacía si sigue en proceso).
         ['Cliente', v('cliente'), 'Hora de inicio', hora(reg.creado || reg.fecha)],
         ['Destino', v('destino'), 'Hora de fin', reg.estado === 'cerrado' ? hora(reg.cerrado) : ''],
         ['Lugar de carga', v('lugarCarga')],
-        ['Pedido / OC', v('pedido'), 'Factura / DAE', v('factura')],
+        ['Pedido / OC', pedidos, 'Factura / DAE', v('factura')],
         ['Responsable', v('responsable'), 'C.I.', v('ci')],
         ['Carpeta de fotos', [linkCarpeta()]]
       ]),
@@ -176,21 +183,26 @@
     ];
 
     // ---- 5. Detalle de carga ----
-    const C = [700, 5000, 2000, ANCHO - 7700];
+    // En un traslado mixto se agrega la columna Cliente.
+    const C = mixto ? [700, 4000, 2200, 1700, ANCHO - 8600] : [700, 5000, 2000, ANCHO - 7700];
+    const titulos = mixto ? ['N.º', 'Producto', 'Cliente', 'Código', 'Cantidad'] : ['N.º', 'Producto', 'Código', 'Cantidad'];
     const productos = (reg.productos || []).filter(p => p && (p.producto || p.codigo || p.cantidad));
     const filasCarga = Math.max(1, productos.length); // tantas filas como productos registrados en la app
     const carga = [
       seccion('DETALLE DE CARGA'),
       tabla(C, [
-        fila(['N.º', 'Producto', 'Código', 'Cantidad'].map((t, i) => celda(etiqueta(t), C[i], { fondo: COLOR.etiqueta, align: AlignmentType.CENTER, keep: true })), { encabezado: true }),
+        fila(titulos.map((t, i) => celda(etiqueta(t), C[i], { fondo: COLOR.etiqueta, align: AlignmentType.CENTER, keep: true })), { encabezado: true }),
         ...Array.from({ length: filasCarga }, (_, n) => {
           const p = productos[n] || {};
-          return fila([
-            celda(texto(n + 1, { color: COLOR.gris }), C[0], { align: AlignmentType.CENTER, fondo: n % 2 ? COLOR.suave : undefined }),
-            celda(texto(p.producto || ''), C[1], { fondo: n % 2 ? COLOR.suave : undefined }),
-            celda(texto(p.codigo || ''), C[2], { align: AlignmentType.CENTER, fondo: n % 2 ? COLOR.suave : undefined }),
-            celda(texto(p.cantidad || ''), C[3], { align: AlignmentType.CENTER, fondo: n % 2 ? COLOR.suave : undefined })
-          ], { alto: 360 });
+          const fondo = n % 2 ? COLOR.suave : undefined;
+          const valores = [
+            [texto(n + 1, { color: COLOR.gris }), AlignmentType.CENTER],
+            [texto(p.producto || '')],
+            ...(mixto ? [[texto(p.cliente || '')]] : []),
+            [texto(p.codigo || ''), AlignmentType.CENTER],
+            [texto(p.cantidad || ''), AlignmentType.CENTER]
+          ];
+          return fila(valores.map(([t, align], k) => celda(t, C[k], { align, fondo })), { alto: 360 });
         })
       ]),
       pares([['Total cajas', v('totalCajas'), 'Total pallets', v('totalPallets')]]),
